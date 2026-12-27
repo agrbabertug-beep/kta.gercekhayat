@@ -1,0 +1,291 @@
+<!doctype html>
+<html lang="tr"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Kütahya Minibüs</title>
+<meta name="claude:search" content="Kütahya şehir merkezinde geçen 3D minibüs şoförlüğü oyunu. Duraklardan yolcu alıp gidecekleri yere bırakırsın; Vazo, Zafer Meydanı, Belediye ve stadyum sahnededir.">
+<style>
+html,body{margin:0;height:100%;overflow:hidden;background:#1c2a4a;font-family:system-ui,sans-serif;color:#fff;touch-action:none;user-select:none}
+canvas{display:block}
+.p{position:fixed;background:#0f3d73;border:2px solid #fff;border-radius:6px;padding:8px 12px;font-size:14px}
+#hud{left:10px;top:calc(10px + env(safe-area-inset-top,0px));max-width:55vw;line-height:1.5}
+#st{font-weight:700;font-size:17px}
+#map{position:fixed;right:10px;top:calc(10px + env(safe-area-inset-top,0px));width:min(210px,38vw);border:2px solid #fff;border-radius:6px;background:#e9e6df}
+#msg{left:50%;transform:translateX(-50%);bottom:calc(148px + env(safe-area-inset-bottom,0px));background:#f4c20d;color:#111;border-color:#111;width:max-content;max-width:86vw;text-align:center}
+button{position:fixed;bottom:calc(16px + env(safe-area-inset-bottom,0px));width:64px;height:64px;border-radius:50%;border:2px solid #fff;background:#0f3d73cc;color:#fff;font-size:22px}
+#door,#cam{width:auto;height:44px;border-radius:22px;font-size:15px;padding:0 16px;bottom:calc(92px + env(safe-area-inset-bottom,0px));z-index:3}#door{right:12px;background:#b3261e}#cam{left:12px}
+#cab{position:fixed;inset:0;pointer-events:none}#cab i{position:absolute;background:#15181d}
+#dash{left:0;right:0;bottom:0;height:23%;border-radius:40% 40% 0 0/30% 30% 0 0;border-top:5px solid #3a404a}
+#wheel{position:absolute;left:calc(40% - 90px);bottom:-55px;width:180px;height:180px;box-sizing:border-box;border-radius:50%;border:18px solid #2b2f36;background:linear-gradient(#0000 45%,#2b2f36 45% 57%,#0000 57%)}
+#spd{position:absolute;left:62%;bottom:13%;font:bold 22px system-ui;color:#7dffb0;background:#000;padding:4px 10px;border-radius:6px}
+#act{left:50%;transform:translateX(-50%);width:auto;max-width:44vw;height:48px;border-radius:24px;font-size:14px;padding:0 14px;background:#127a3c;z-index:3}[hidden]{display:none!important}
+</style></head><body>
+<div class="p" id="hud"><div id="st"></div><div id="info"></div></div>
+<canvas id="map" width="950" height="740"></canvas>
+<div class="p" id="msg">Sarı halkada dur, E ile kapıyı aç, yolcular binsin, kapat. C: kamera. Yön tuşları/WASD, boşluk fren.</div>
+<div id="cab" hidden><i style="left:0;top:0;bottom:0;width:4%"></i><i style="right:0;top:0;bottom:0;width:4%"></i><i style="left:0;right:0;top:0;height:5%"></i><i id="dash"></i><div id="wheel"></div><div id="spd"></div></div><button id="door">Kapıyı aç</button><button id="act" hidden></button><button id="cam">Kamera</button>
+<button data-k="a" style="left:12px" aria-label="Sol">◀</button><button data-k="d" style="left:86px" aria-label="Sağ">▶</button>
+<button data-k="w" style="right:12px" aria-label="Gaz">▲</button><button data-k="s" style="right:86px" aria-label="Fren / geri">▼</button>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+const T=THREE,S=2.8*5/3,W=(x,y)=>[(x-205)*S,(y-253)*S];
+const ROADS=[["Atatürk Bulvarı", 10, [[205, 253], [262, 150], [300, 95], [352, 20], [395, -50], [440, -115], [500, -160], [600, -165]]], ["İstasyon Caddesi (A. Karaağa Blv.)", 9, [[205, 253], [300, 248], [368, 247], [455, 240]]], ["Fatih Sultan Mehmet Bulvarı", 10, [[205, 253], [250, 262], [300, 280], [340, 310], [385, 345], [450, 395], [560, 465], [620, 505]]], ["Adnan Menderes Bulvarı", 10, [[205, 253], [150, 215], [90, 180], [10, 130]]], ["Cumhuriyet Caddesi", 8, [[205, 253], [150, 290], [110, 315]], 1], ["Lise Caddesi", 7, [[110, 315], [55, 330]], 1], ["D650", 12, [[355, 0], [352, 20], [385, 50], [410, 110], [440, 190], [455, 240], [480, 275], [520, 320], [560, 355], [630, 395]]], ["Maltepe Caddesi", 7, [[180, 430], [230, 375], [285, 350]]], ["Pilot Caddesi", 7, [[285, 350], [300, 390], [325, 410], [350, 415], [385, 345]]], ["Germiyan Sokak", 6, [[150, 215], [95, 250], [45, 285], [55, 330]]], ["Tavşanlı Yolu", 10, [[10, 130], [-90, 100], [-170, 75], [-275, 60]]], ["Alayunt Sokak", 6, [[455, 240], [520, 275], [570, 300]]]
+].map(r=>({n:r[0],w:r[2]&&r[3]?10:/Bulvarı|D650/.test(r[0])?24:16,p:r[2],v:r[2].map(q=>W(...q)),ped:r[3]}));
+function near(x,z){let best=1e9,road=null;for(const r of ROADS)for(let i=1;i<r.v.length;i++){const[a,b]=r.v[i-1],[c,d]=r.v[i],u=c-a,v=d-b,t=Math.max(0,Math.min(1,((x-a)*u+(z-b)*v)/(u*u+v*v))),q=Math.hypot(x-a-u*t,z-b-v*t)-r.w;if(q<best){best=q;road=r}}return[best,road]}
+
+// Ara sokaklar: ana yollara dik
+const ZONES=[[205,253,125],[255,320,140],[295,40,100],[258,82,75],[-230,5,175],[465,-80,140],[229,234,30],[45,307,40],[348,276,40],[484,215,45],[30,385,70],[175,150,130],[555,-122,200]].map(([a,b,k])=>[...W(a,b),k]);
+const inZone=(x,z)=>ZONES.some(q=>Math.hypot(x-q[0],z-q[1])<q[2]);
+// Haritadan izlenen mahalle sokakları; uçlar en yakın yola bağlanır
+for(const pts of [[[10,130],[60,80],[130,50],[200,40],[300,95]],[[0,60],[60,80],[150,130],[230,200]],[[90,180],[130,100],[130,50]],[[60,80],[90,15]],[[200,40],[215,130],[262,150]],[[130,100],[262,150]],[[300,95],[355,135],[365,200],[368,247],[385,345]],[[285,125],[395,175],[440,190]],[[238,192],[365,200],[440,190]],[[325,65],[410,110]],[[325,148],[330,248]],[[408,180],[415,243]],[[368,247],[430,300],[520,390]],[[385,300],[455,240]],[[420,372],[480,318],[520,320]],[[340,310],[368,290],[430,262],[455,240]],[[150,290],[185,350],[185,395],[180,430]],[[110,315],[120,380],[180,430]],[[185,350],[230,375]],[[205,253],[215,290],[200,330],[185,350]],[[95,250],[110,315]]]){const v=pts.map(q=>W(...q));for(const i of[0,v.length-1]){const[x,z]=v[i];let best=110,hit;for(const m of ROADS)for(let k=1;k<m.v.length;k++){const[a,b]=m.v[k-1],[c,d]=m.v[k],u=c-a,w=d-b,t=Math.max(0,Math.min(1,((x-a)*u+(z-b)*w)/(u*u+w*w))),q=Math.hypot(x-a-u*t,z-b-w*t);if(q<best){best=q;hit=[a+u*t,b+w*t]}}if(hit)v[i]=hit}
+ROADS.push({n:'Ara sokak',w:16,v,p:v.map(([X,Z])=>[X/S+205,Z/S+253]),side:1})}
+
+// Prosedürel fBm gürültü
+const hs=(x,y)=>{const s=Math.sin(x*127.1+y*311.7)*43758.5453;return s-Math.floor(s)};
+function noise(x,y){const i=Math.floor(x),j=Math.floor(y);let f=x-i,g=y-j;f=f*f*(3-2*f);g=g*g*(3-2*g);const a=hs(i,j),b=hs(i+1,j),c=hs(i,j+1),d=hs(i+1,j+1);return a+(b-a)*f+(c-a)*g+(a-b-c+d)*f*g}
+const fbm=(x,y)=>noise(x,y)*.55+noise(x*2,y*2)*.3+noise(x*4,y*4)*.15;
+function canvasTex(n,paint,rep){const c=document.createElement('canvas');c.width=c.height=n;paint(c.getContext('2d'),n);const t=new T.CanvasTexture(c);t.wrapS=t.wrapT=T.RepeatWrapping;if(rep)t.repeat.set(rep,rep);return t}
+function pixels(n,fn,rep){return canvasTex(n,g=>{const d=g.createImageData(n,n);for(let y=0;y<n;y++)for(let x=0;x<n;x++){const c=fn(x,y),i=(x+y*n)*4;d.data.set([c[0],c[1],c[2],255],i)}g.putImageData(d,0,0)},rep)}
+// Döşenebilir yükseklikten normal harita
+function normalTex(freq,k,rep){const n=128,h=(x,y)=>{x=(x+n)%n;y=(y+n)%n;const u=x/n,v=y/n,f=(a,b)=>fbm(a*freq,b*freq);return f(u,v)*(1-u)*(1-v)+f(u-1,v)*u*(1-v)+f(u,v-1)*(1-u)*v+f(u-1,v-1)*u*v};
+return pixels(n,(x,y)=>{const a=(h(x-1,y)-h(x+1,y))*k,b=(h(x,y+1)-h(x,y-1))*k,l=Math.hypot(a,b,1);return[(a/l+1)*127,(b/l+1)*127,(1/l+1)*127]},rep)}
+const mat=(c,o={})=>new T.MeshStandardMaterial(Object.assign({color:c,roughness:.8,metalness:0},o));
+
+const scene=new T.Scene();scene.background=new T.Color(0x5b6f9e);scene.fog=new T.Fog(0x5b6f9e,300,900);
+const cam=new T.PerspectiveCamera(60,1,1,1000),ren=new T.WebGLRenderer({antialias:true});
+ren.setPixelRatio(1);ren.shadowMap.enabled=true;ren.shadowMap.type=T.PCFSoftShadowMap;document.body.appendChild(ren.domElement);
+const resize=()=>{ren.setSize(innerWidth,innerHeight);cam.aspect=innerWidth/innerHeight;cam.updateProjectionMatrix()};onresize=resize;resize();
+scene.add(new T.HemisphereLight(0xbcd0ff,0x5a4a3a,.75));
+const sun=new T.DirectionalLight(0xffc38a,1);sun.castShadow=true;sun.shadow.mapSize.set(1024,1024);sun.shadow.bias=-.0005;
+Object.assign(sun.shadow.camera,{left:-150,right:150,top:150,bottom:-150,far:600});scene.add(sun,sun.target);
+function add(geo,m,x,y,z,parent=scene){const o=new T.Mesh(geo,m);o.position.set(x,y,z);o.castShadow=o.receiveShadow=true;parent.add(o);return o}
+const box=(w,h,d,m,x,y,z,p)=>add(new T.BoxGeometry(w,h,d),m,x,y,z,p);
+const cyl=(a,b,h,m,x,y,z,p,s=20)=>add(new T.CylinderGeometry(a,b,h,s),m,x,y,z,p);
+
+// Arazi: yollardan uzaklaştıkça displacement ile tepeler
+const GS=6000,disp=pixels(128,(i,j)=>{const x=(i/127-.5)*GS,z=(j/127-.5)*GS,flat=[[255,320],[295,40],[205,253],[-230,5],[465,-80],[175,150],[555,-122]].some(q=>{const[a,b]=W(...q);return Math.hypot(x-a,z-b)<200}),k=flat?0:Math.max(0,Math.min(1,(near(x,z)[0]-270)/140)),h=k*fbm(x/110,z/110)*(z>0?255:130);return[h,h,h]});
+disp.wrapS=disp.wrapT=T.ClampToEdgeWrapping;
+const ground=add(new T.PlaneGeometry(GS,GS,127,127),mat(0x8f9a6a,{displacementMap:disp,displacementScale:90,normalMap:normalTex(9,14,40)}),0,-.3,0);ground.rotation.x=-Math.PI/2;ground.castShadow=false;
+
+const asphalt=mat(0x3a3d44,{normalMap:normalTex(24,8,1),roughness:.65}),stone=mat(0xc9b8a0,{normalMap:normalTex(12,10,1)}),white=mat(0xeeeeee);
+{const parts=new Map();const put=(m,g,x,y,z,a)=>{g.rotateY(a);g.translate(x,y,z);if(!parts.has(m))parts.set(m,[]);parts.get(m).push(g.toNonIndexed())};
+ROADS.forEach((r,ri)=>{const m=r.ped?stone:asphalt,y=(ri%12)*.008;for(let i=1;i<r.v.length;i++){const[a,b]=r.v[i-1],[c,d]=r.v[i];put(m,new T.BoxGeometry(r.w*2,.2,Math.hypot(c-a,d-b)),(a+c)/2,y,(b+d)/2,Math.atan2(c-a,d-b));put(m,new T.CylinderGeometry(r.w,r.w,.2,16),c,y,d,0);if(i===1)put(m,new T.CylinderGeometry(r.w,r.w,.2,16),a,y,b,0)}});
+parts.forEach((list,m)=>{const g=new T.BufferGeometry();for(const[n,k]of[['position',3],['normal',3],['uv',2]]){const a=[];for(const q of list)for(const v of q.attributes[n].array)a.push(v);g.setAttribute(n,new T.Float32BufferAttribute(a,k))}const o=new T.Mesh(g,m);o.receiveShadow=true;scene.add(o)})}
+{const L=[[],[]];for(const r of ROADS)if(!r.ped)for(let i=1;i<r.v.length;i++){const[a,b]=r.v[i-1],[c,d]=r.v[i],len=Math.hypot(c-a,d-b),ux=(c-a)/len,uz=(d-b)/len,g=Math.atan2(ux,uz);
+L[1].push([(a+c)/2,(b+d)/2,g,.7,len]);for(let t=12;t<len-8;t+=20)for(let k=8;k<r.w;k+=8)for(const e of[-1,1])L[0].push([a+ux*t-uz*k*e,b+uz*t+ux*k*e,g,.5,7])}
+const o=new T.Object3D();L.forEach((l,j)=>{const q=new T.InstancedMesh(new T.BoxGeometry(1,.05,1),mat(j?0xf4c20d:0xeeeeee),l.length);q.frustumCulled=false;l.forEach(([x,z,g,w,d],i)=>{o.position.set(x,.3,z);o.rotation.y=g;o.scale.set(w,1,d);o.updateMatrix();q.setMatrixAt(i,o.matrix)});scene.add(q)})}
+cyl(95,95,.3,asphalt,0,.05,0,scene,64);cyl(72,72,.4,stone,0,.15,0,scene,64);cyl(46,46,.5,mat(0x4f8a45),0,.25,0,scene,64);cyl(32,32,.6,stone,0,.3,0,scene,48);
+for(let i=0;i<16;i++){const a=i*Math.PI/8,x=Math.cos(a)*65,z=Math.sin(a)*65;cyl(.3,.4,9,white,x,4.5,z,scene,6);add(new T.SphereGeometry(1,8,8),mat(0xffffff,{emissive:0xffe0a0}),x,9.5,z);
+const tx=Math.cos(a+.2)*40,tz=Math.sin(a+.2)*40;cyl(.6,.8,4,mat(0x6a4a30),tx,2,tz,scene,6);add(new T.SphereGeometry(3.4,10,8),mat(0x2f6b3a),tx,6,tz)}
+cyl(.4,.4,45,white,-52,22,0,scene,8);box(.2,6,10,mat(0xd01c1f),-52,41,5);
+
+function label(text,x,y,z,bg='#0f3d73',sc=1){const c=document.createElement('canvas');c.width=512;c.height=80;const g=c.getContext('2d');g.fillStyle=bg;g.fillRect(0,0,512,80);g.fillStyle='#fff';g.font='bold 36px system-ui';g.textAlign='center';g.textBaseline='middle';g.fillText(text,256,42,490);const s=new T.Sprite(new T.SpriteMaterial({map:new T.CanvasTexture(c)}));s.position.set(x,y,z);s.scale.set(26*sc,4*sc,1);scene.add(s)}
+ROADS.forEach(r=>{if(r.side)return;const i=Math.floor(r.v.length/2),[a,b]=r.v[i-1],[c,d]=r.v[i];label(r.n,(a+c)/2,48,(b+d)/2,'#0f3d73',.8)});
+const tire0=mat(0x222222);const roof0=mat(0x8a3b2c);const solids=[];const solid=(x,z,r)=>solids.push([x,z,r]);
+
+// Vazo: çini desenli, fıskiyeli havuz
+const cini=canvasTex(256,g=>{g.fillStyle='#f3f1ea';g.fillRect(0,0,256,256);for(let x=0;x<256;x+=64){g.fillStyle='#1d3f9e';g.fillRect(x,0,64,30);g.fillRect(x,196,64,16);g.strokeStyle='#1a8a8f';g.lineWidth=4;g.beginPath();g.moveTo(x+32,190);g.quadraticCurveTo(x+5,150,x+32,100);g.stroke();g.fillStyle='#c4302b';g.beginPath();g.moveTo(x+32,110);g.quadraticCurveTo(x+4,80,x+18,48);g.lineTo(x+32,70);g.lineTo(x+46,48);g.quadraticCurveTo(x+60,80,x+32,110);g.fill();g.beginPath();g.arc(x,230,16,0,7);g.arc(x+32,15,9,0,7);g.fill()}},1);
+const glaze=mat(0xffffff,{map:cini,roughness:.2,metalness:.15,emissive:0x552244,emissiveMap:cini});
+const vz=new T.Group();vz.scale.setScalar(.6);scene.add(vz);
+cyl(14,14,4,glaze,0,2,0,vz,40);cyl(13,13,.3,mat(0x3377bb,{roughness:.05,metalness:.5}),0,4.1,0,vz,40);
+add(new T.LatheGeometry([[2,0],[4.5,3],[5,7],[3.5,11],[1.5,15],[1.3,20],[2.6,23],[1.8,24]].map(p=>new T.Vector2(...p)),32),glaze,0,4,0,vz);solid(0,0,11);
+const drops=new Float32Array(900),dg=new T.BufferGeometry();dg.setAttribute('position',new T.BufferAttribute(drops,3));{const q=new T.Points(dg,new T.PointsMaterial({color:0xf0c8ff,size:1.1}));q.scale.setScalar(.6);scene.add(q)}
+label('Zafer Meydanı · Vazo',0,30,0,'#8a2d72',2);
+
+// Belediye: taş kolonlar, geniş saçak
+function win(){return canvasTex(128,g=>{g.fillStyle='#000';g.fillRect(0,0,128,128);for(let x=8;x<128;x+=32)for(let y=8;y<128;y+=32){g.fillStyle=hs(x,y+7)>.4?'#ffd98a':'#22303f';g.fillRect(x,y,16,20)}})}
+const wt=win(),wall=c=>mat(c,{emissive:0xffffff,emissiveMap:wt,emissiveIntensity:.55});
+{const[x,z]=W(258,82),m=wall(0x6d645a),g=new T.Group();g.position.set(x,0,z);g.rotation.y=.55;g.scale.setScalar(1.8);scene.add(g);
+box(24,22,46,m,0,11,0,g);box(29,1.6,51,mat(0xd99a45,{emissive:0x7a4a10}),0,23,0,g);
+for(let i=-21;i<=21;i+=7){cyl(1.1,.8,12,stone,14,6,i,g,8);cyl(2,1.1,1.5,stone,14,12.5,i,g,8)}
+solid(x,z,42);label('Kütahya Belediyesi',x,56,z,'#0f3d73',2)}
+// Dumlupınar Stadyumu
+{const[x,z]=W(255,320),g=new T.Group();g.position.set(x,0,z);g.scale.setScalar(2);scene.add(g);const p=box(48,.4,32,mat(0x2f9a47),0,.3,0,g);p.castShadow=false;box(.6,.1,32,white,0,.55,0,g);
+for(const s of[-1,1]){for(let i=0;i<6;i++){const m=mat(i%2?0x1b4fa0:0xdddddd);box(52+i*2,1.5,2.6,m,0,1+i*1.5,s*(18+i*2.6),g);box(2.6,1.5,34,m,s*(27+i*2.6),1+i*1.5,0,g)}
+for(const t of[-1,1]){cyl(.5,.5,28,white,t*39,14,s*31,g);box(5,3,1,mat(0xffffff,{emissive:0xffffcc}),t*39,28,s*31,g)}}
+solid(x,z,80);label('Dumlupınar Stadyumu',x,66,z,'#0f3d73',2)}
+// Saat kulesi, cami, hastane, gar, kale
+function mark(px,py,name,h,build){const[x,z]=W(px,py);build(x,z);solid(x,z,11);label(name,x,h,z)}
+mark(229,234,'Saat Kulesi',31,(x,z)=>{box(6,20,6,stone,x,10,z);cyl(0,5,6,mat(0x1a7f86),x,23,z,scene,4);cyl(2,2,.5,white,x,16,z+3.2).rotation.x=Math.PI/2});
+mark(45,307,'Ulu Cami',34,(x,z)=>{box(20,10,16,stone,x,5,z);add(new T.SphereGeometry(8,24,12,0,7,0,1.57),mat(0x66808c,{metalness:.6,roughness:.35}),x,10,z);cyl(1,1.4,28,stone,x+12,14,z);cyl(0,1.4,5,asphalt,x+12,30,z)});
+mark(348,276,'Hastane',22,(x,z)=>{box(20,14,16,wall(0xe8e4dc),x,7,z);box(8,2,.5,mat(0xcc2222),x,11,z+8.3);box(2,8,.5,mat(0xcc2222),x,11,z+8.4)});
+mark(473,212,'Kütahya Garı',36,(x,z)=>{box(22,16,70,wall(0xb5653f),x,8,z);box(26,2,76,roof0,x,17,z);box(14,8,16,stone,x,22,z);box(12,1,110,stone,x+30,.6,z);box(14,.6,90,mat(0x1d3f9e),x+28,11,z);for(let k=-40;k<=40;k+=20)cyl(.5,.5,11,white,x+32,5.5,z+k);solid(x,z,30)});
+mark(30,385,'Kütahya Kalesi',52,(x,z)=>{cyl(22,42,24,mat(0x7d7a52),x,12,z);for(let a=0;a<6.28;a+=.52)cyl(3,3.5,10,stone,x+Math.cos(a)*18,29,z+Math.sin(a)*18,scene,10)});
+
+function sign(t,w,h,bg,fg,x,y,z,ry){const tx=canvasTex(1024,(g,n)=>{g.fillStyle=bg;g.fillRect(0,0,n,n);g.scale(1,w/h);g.fillStyle=fg;g.font='bold 80px system-ui';g.textAlign='center';g.textBaseline='middle';g.fillText(t,512,512*h/w,980)});const m=add(new T.PlaneGeometry(w,h),new T.MeshBasicMaterial({map:tx,side:2}),x,y,z);m.rotation.y=ry}
+function slab(shape,d,m,x,y,z){return add(new T.ExtrudeGeometry(shape,{depth:d,bevelEnabled:false,curveSegments:40}),m,x,y,z)}
+{const[x,z]=W(295,40),white2=mat(0xf4f4f2,{roughness:.4}),brick=wall(0xa4523a);box(80,22,56,brick,x-10,11,z);box(30,26,3,mat(0x6fb6c9,{roughness:.1,metalness:.7}),x+31,13,z);
+const ring2=new T.Shape();ring2.absarc(0,0,42,0,6.29);const h=new T.Path();h.absarc(0,0,28,0,6.29,true);ring2.holes.push(h);slab(ring2,5,white2,x+40,39,z).rotation.x=Math.PI/2;
+for(const[a,b]of[[62,-20],[62,20],[68,-9],[68,9]])box(4,36,4,white2,x+a,18,z+b);sign('sera kütahya',42,9,'#ffffff','#1d2f7a',x+83,29,z,Math.PI/2);solid(x,z,52)}
+{const[x,z]=W(465,-80),t=mat(0x138a8f);for(const k of[-34,34]){box(12,24,12,t,x-125,12,z+k);box(16,2,16,white,x-125,25,z+k)}box(5,8,60,mat(0x17316e),x-125,20,z);
+sign('KÜTAHYA BELEDİYESİ · HOŞGELDİNİZ',56,7,'#17316e','#8fe0ff',x-128,20,z,-Math.PI/2)}
+{const[x,z]=W(175,150),sh=new T.Shape();sh.moveTo(-55,0);for(const[a,b]of[[55,0],[55,22],[22,22],[22,38],[-22,38],[-22,22],[-55,22]])sh.lineTo(a,b);
+for(const[c,w,h]of[[-44,7,11],[-31,7,11],[-9,8,20],[9,8,20],[31,7,11],[44,7,11]]){const q=new T.Path();q.moveTo(c-w/1.5,.1);q.lineTo(c-w/1.5,h);q.absarc(c,h,w/1.5,Math.PI,0,true);q.lineTo(c+w/1.5,.1);sh.holes.push(q)}
+slab(sh,7,stone,x,0,z);sign('KÜTAHYA KERVANSARAYI',38,5,'#f3efe2','#1d3f9e',x,34,z+7.3,0);solid(x,z,30)}
+// Kavşaklar
+const JN=[];{const add2=(x,z)=>{if(Math.hypot(x,z)>160&&!JN.some(q=>Math.hypot(q[0]-x,q[1]-z)<120))JN.push([x,z])};const M=ROADS.filter(r=>!r.side&&!r.ped);
+M.forEach((m,i)=>M.slice(i+1).forEach(n=>{for(let k=1;k<m.v.length;k++)for(let l=1;l<n.v.length;l++){const[a,b]=m.v[k-1],[c,d]=m.v[k],[e,f]=n.v[l-1],[g,h]=n.v[l],u=c-a,v=d-b,p=g-e,q=h-f,D=u*q-v*p;if(!D)continue;const t=((e-a)*q-(f-b)*p)/D,w=((e-a)*v-(f-b)*u)/D;if(t>=0&&t<=1&&w>=0&&w<=1)add2(a+u*t,b+v*t)}}))}
+for(const[x,z]of JN){cyl(44,44,.3,asphalt,x,.1,z,scene,32).castShadow=false;cyl(7,7,1,white,x,.5,z);cyl(6,6,1.3,mat(0x3f8a3a),x,.6,z);solid(x,z,6);
+for(const a of[.8,2.4,3.9,5.5]){const u=x+Math.cos(a)*40,v=z+Math.sin(a)*40;cyl(.3,.3,9,tire0,u,4.5,v,scene,6);box(1.4,3.6,1.4,tire0,u,10,v);[0xff3322,0xffcc00,0x22dd55].forEach((c,i)=>box(1.6,.8,1.6,mat(c,{emissive:c,emissiveIntensity:i==2?.9:.2}),u,11-i,v))}}
+// Apartmanlar
+const walls=[0xc9785a,0xd8c9a3,0x9fb0b8,0xb9a0a0,0xe0d8cc].map(wall),roof=mat(0x8a3b2c);
+// Otogar
+{const[x,z]=W(465,-80);box(50,16,120,wall(0xd6c3a0),x,8,z);box(70,2,130,mat(0x1d3f9e),x-10,18,z);for(let i=-50;i<=50;i+=25){cyl(1,1,17,white,x-42,8.5,z+i);box(26,9,9,mat([0xeeeeee,0xc0392b,0x1557b0][(i+50)/25%3],{roughness:.3,metalness:.4}),x-58,6,z+i)}solid(x,z,62);solid(x-55,z,25);label('Kütahya Otogarı',x,42,z,'#0f3d73',2.5)}
+// Üniversite yerleşkesi
+{const[x,z]=W(-230,5),m=wall(0xc8b59a);const lawn=box(240,.4,170,mat(0x4f8a45),x,.2,z);lawn.castShadow=false;
+for(const[dx,dz,w,d,h]of[[0,-45,90,30,34],[-80,-20,34,60,24],[80,-20,34,60,24],[-55,45,40,28,20],[55,45,40,28,20]]){box(w,h,d,m,x+dx,h/2,z+dz);box(w+5,2,d+5,roof,x+dx,h+1,z+dz);solid(x+dx,z+dz,Math.max(w,d)*.5)}
+for(const k of[-1,1])box(7,24,7,stone,x+k*18,12,z+88);box(46,6,8,stone,x,26,z+88);label('Dumlupınar Üniversitesi · Evliya Çelebi',x,50,z,'#7a1f2b',3.2)}
+const STOPS=[["Vazo Durağı",233,256],["OSB",545,-163],["Otogar",415,-70],["Üniversite",-215,62],["Saat Kulesi",240,252],["Ulu Cami",55,330],["Pilot Caddesi",340,400],["Atatürk Bulvarı",300,95],["Sera AVM",335,45],["Belediye",291,108],["Stadyum",250,267],["Hastane",335,295],["Gar",455,235],["Adnan Menderes",90,180],["Germiyan Sokak",95,250],["Maltepe",240,370],["Fatih Sultan Mehmet",480,420]].map(([n,a,b])=>{const[x,z]=W(a,b);return{n,x,z,a,b}});
+// Durak kulübeleri ve bekleyen yolcular
+const camli=mat(0x8fd0e8,{transparent:true,opacity:.45,roughness:.05,metalness:.6}),mavi=mat(0x1557b0),sari=mat(0xf4c20d,{emissive:0x6a5000});
+const keep=[];for(const s of STOPS){let best=1e9,n;for(const r of ROADS.filter(r=>!r.side))for(let i=1;i<r.v.length;i++){const[a,b]=r.v[i-1],[c,d]=r.v[i],u=c-a,v=d-b,L=Math.hypot(u,v),t=Math.max(0,Math.min(1,((s.x-a)*u+(s.z-b)*v)/(L*L))),q=Math.hypot(s.x-a-u*t,s.z-b-v*t);if(q<best){best=q;n={x:a+u*t,z:b+v*t,nx:-v/L,nz:u/L,ux:u/L,uz:v/L,w:r.w}}}
+let sd=1,off=0;find:for(const o of[0,25,-25,50,-50,75,-75])for(const k of[1,-1]){const X=n.x+n.ux*o+n.nx*k*(n.w+5),Z=n.z+n.uz*o+n.nz*k*(n.w+5);if(near(X,Z)[0]>1&&!JN.some(j=>Math.hypot(X-j[0],Z-j[1])<48)){sd=k;off=o;break find}}
+const bx=n.x+n.ux*off,bz=n.z+n.uz*off;n.nx*=sd;n.nz*=sd;s.x=bx+n.nx*(n.w-5);s.z=bz+n.nz*(n.w-5);s.a=s.x/S+205;s.b=s.z/S+253;
+const g=new T.Group();g.position.set(bx+n.nx*(n.w+5),0,bz+n.nz*(n.w+5));scene.add(g);keep.push([g.position.x,g.position.z]);label(s.n+' durağı',g.position.x,24,g.position.z,'#a86f00',1.2);
+g.rotation.y=Math.atan2(-n.nx,-n.nz);scene.add(g);
+box(16,.5,6,stone,0,.25,0,g);box(15,6,.3,camli,0,3.5,-2.4,g);box(16,.6,6.4,mavi,0,8,0,g);box(11,.7,1.4,mat(0x8a5a2a),0,2,-1.4,g);
+for(const x of[-7.5,7.5])for(const z of[-2.4,2.4])cyl(.25,.25,8,white,x,4,z,g,8);
+cyl(.3,.3,11,white,10,5.5,2,g,8);box(3.4,3.4,.4,sari,10,11,2,g);box(1.8,1,.5,mavi,10,11.2,2,g);
+s.ppl=[-5,-1.5,2,5].map((x,i)=>{const h=new T.Group();g.add(h);cyl(.8,1,3.4,mat([0xc0392b,0x2c3e50,0x27865a,0x7b4fa0][i]),x,2.2,1,h,8);add(new T.SphereGeometry(.8,10,8),mat(0xe0b090),x,4.7,1,h);return h});s.n2=1+Math.random()*4|0;s.ppl.forEach((h,i)=>h.visible=i<s.n2)}
+// OSB ve minibüs hattı: Gar - Vazo - OSB
+const HAT=[[455,240],[368,247],[300,248],[205,253],[262,150],[300,95],[352,20],[395,-50],[440,-115],[500,-160],[545,-163]];
+{const m=mat(0xff6a00,{emissive:0xaa3a00});for(let i=1;i<HAT.length;i++){const[a,b]=W(...HAT[i-1]),[c,d]=W(...HAT[i]),g=box(1.8,.1,Math.hypot(c-a,d-b),m,(a+c)/2,.42,(b+d)/2);g.rotation.y=Math.atan2(c-a,d-b);g.castShadow=false;cyl(.9,.9,.1,m,c,.42,d).castShadow=false}
+const[x,z]=W(555,-122),w=wall(0xb8bfc6),blue=mat(0x2d5f8a,{metalness:.5,roughness:.4});
+for(const dx of[-110,0,110])for(const dz of[-45,55]){box(80,18,60,w,x+dx,9,z+dz);for(let k=-30;k<=30;k+=20){const t=cyl(12,12,80,blue,x+dx,18,z+dz+k,scene,3);t.rotation.z=Math.PI/2;t.scale.z=.8}solid(x+dx,z+dz,42);cyl(3,4,45,mat(0xa4523a),x+dx+34,22,z+dz-20)}
+label('Kütahya OSB · Organize Sanayi',x,62,z,'#8a4b00',3.5)}
+
+// Demiryolu ve tren
+const RAY=[[395,-60],[430,50],[465,140],[489,212],[505,265],[535,315],[575,350],[650,392]].map(q=>W(...q)),LEN=[0];
+const at=d=>{let i=1;while(i<RAY.length-1&&LEN[i]<d)i++;const[a,b]=RAY[i-1],[c,e]=RAY[i],L=LEN[i]-LEN[i-1],t=(d-LEN[i-1])/L;return[a+(c-a)*t,b+(e-b)*t,Math.atan2(c-a,e-b)]};
+for(let i=1;i<RAY.length;i++)LEN.push(LEN[i-1]+Math.hypot(RAY[i][0]-RAY[i-1][0],RAY[i][1]-RAY[i-1][1]));
+{const END=LEN[LEN.length-1],steel=mat(0x9aa0a8,{metalness:.8,roughness:.35}),ties=new T.InstancedMesh(new T.BoxGeometry(8,.3,1.2),mat(0x4a3626),Math.floor(END/4)*2),o=new T.Object3D();ties.frustumCulled=false;let n=0;
+for(let d=0;d<END-4;d+=4){const[x,z,h]=at(d);keep.push([x,z],[x+Math.cos(h)*12,z-Math.sin(h)*12],[x-Math.cos(h)*12,z+Math.sin(h)*12]);for(const k of[-6,6]){o.position.set(x+Math.cos(h)*k,.45,z-Math.sin(h)*k);o.rotation.y=h;o.updateMatrix();ties.setMatrixAt(n++,o.matrix)}}ties.count=n;scene.add(ties);
+for(let i=1;i<RAY.length;i++){const[a,b]=RAY[i-1],[c,d]=RAY[i],h=Math.atan2(c-a,d-b);for(const k of[-8.5,-3.5,3.5,8.5])box(.6,.6,LEN[i]-LEN[i-1],steel,(a+c)/2+Math.cos(h)*k,.8,(b+d)/2-Math.sin(h)*k).rotation.y=h}}
+const cars2=[0,1,2,3,4].map(i=>{const g=new T.Group();scene.add(g);box(7,7,26,mat(i?0xe9ecef:0xc0392b,{metalness:.4,roughness:.35}),0,6,0,g);box(7.2,2.4,22,mat(0x14202e,{metalness:.8,roughness:.1}),0,7.5,0,g);box(7.3,.8,26.1,mat(0x1557b0),0,4.5,0,g);box(6,1.6,22,tire0,0,1.9,0,g);return g});
+let td=200,tdir=1;
+function train(dt){const END=LEN[LEN.length-1];td+=45*dt*tdir;if(td>END-10){tdir=-1}if(td<150){tdir=1}cars2.forEach((g,i)=>{const[x,z,h]=at(td-i*29),k=6;g.position.set(x+Math.cos(h)*k,0,z-Math.sin(h)*k);g.rotation.y=h})}
+// Ev ve giriş kapıları
+const at2=(a,b,dx,dz)=>{const[x,z]=W(a,b);return[x+dx,z+dz]};
+const HOME=at2(232,180,0,0);{const[x,z]=HOME;box(26,14,22,wall(0xf0e2c0),x,7,z);const c=cyl(0,20,8,roof,x,18,z,scene,4);c.rotation.y=.785;solid(x,z,15);for(let i=-30;i<=30;i+=15)for(let j=-20;j<=30;j+=15)keep.push([x+i,z+j])}
+const DOORS=[['Evim',HOME[0],HOME[1]+19],['Ulu Cami',...at2(45,307,0,17)],['Sera AVM',...at2(295,40,60,0)],['Kütahya Otogarı',...at2(465,-80,69,0)],['Kütahya Garı',...at2(473,212,-37,0)]].map(([n,x,z])=>{box(6,9,.6,mat(0x6b3f1f),x,4.5,z-1);const q=box(12,.4,8,mat(0xf4c20d,{emissive:0x6a5000}),x,.4,z+2);q.castShadow=false;label(n+' · giriş',x,15,z,'#7a1f2b',.9);keep.push([x,z]);return{n,x,z}});
+const shopTex=[['BAKKAL','#b3261e'],['ÇİNİCİ','#1d3f9e'],['FIRIN','#8a5a12'],['BERBER','#116a6e'],['ECZANE','#c4161c'],['LOKANTA','#2f6b2f']].map(([n,c])=>canvasTex(256,g=>{g.fillStyle='#4a4038';g.fillRect(0,0,256,256);g.fillStyle=c;g.fillRect(0,0,256,80);g.fillStyle='#fff';g.font='bold 48px system-ui';g.textAlign='center';g.fillText(n,128,57,240);for(const x of[14,142]){g.fillStyle='#ffe3a0';g.fillRect(x,96,100,150);g.fillStyle='#4a4038';g.fillRect(x+48,96,5,150)}}));
+const cube=new T.BoxGeometry(1,1,1),o=new T.Object3D(),base=solids.slice(),lots=walls.map(()=>[]),shops=shopTex.map(()=>[]),roofs=[],tanks=[];
+for(let px=-290;px<660;px+=7)for(let py=-165;py<560;py+=7){const R=k=>hs(px+k,py-k),[x,z]=W(px+R(1)*2-1,py+R(2)*2-1),w=15+R(3)*7,d=near(x,z)[0];
+if(d<w*.7+2||d>100||inZone(x,z)||keep.some(k=>Math.hypot(x-k[0],z-k[1])<20)||Math.hypot(x,z)<115||JN.some(j=>Math.hypot(x-j[0],z-j[1])<58)||base.some(s=>Math.hypot(x-s[0],z-s[1])<s[2]+w))continue;
+const h=18+R(4)*R(5)*48,a=(R(6)-.5)*.6,dp=w*(.75+R(7)*.35);
+lots[R(8)*5|0].push([x,h/2,z,w,h,dp,a]);
+roofs.push([x+R(9)*2-1,h+2,z,w*(.7+R(10)*.5),4,dp*(.7+R(11)*.5),a+(R(12)-.5)*.2]);
+tanks.push([x+R(13)*6-3,h+6,z+R(14)*6-3,3,4,3,a]);
+if(d<60)shops[R(15)*6|0].push([x,4,z,w+1,8,dp+1,a]);
+solid(x,z,w*.5)}
+function inst(list,m){const tiles={};for(const b of list)(tiles[Math.floor(b[0]/500)+','+Math.floor(b[2]/500)]??=[]).push(b);
+for(const k in tiles){const[i,j]=k.split(',').map(Number),g=cube.clone();g.boundingSphere=new T.Sphere(new T.Vector3((i+.5)*500,30,(j+.5)*500),390);const q=new T.InstancedMesh(g,m,tiles[k].length);q.castShadow=q.receiveShadow=true;tiles[k].forEach(([x,y,z,w,h,d,a],n)=>{o.position.set(x,y,z);o.scale.set(w,h,d);o.rotation.y=a;o.updateMatrix();q.setMatrixAt(n,o.matrix)});scene.add(q)}}
+lots.forEach((l,i)=>inst(l,walls[i]));shops.forEach((l,i)=>inst(l,mat(0xffffff,{map:shopTex[i],emissive:0x333333,emissiveMap:shopTex[i]})));inst(roofs,roof);inst(tanks,mat(0xb8bcc2,{metalness:.6,roughness:.35}));
+
+// Minibüs
+const bus=new T.Group();bus.scale.setScalar(1.3);scene.add(bus);const paint=mat(0xf2f4f7,{roughness:.25,metalness:.35}),glass=mat(0x14202e,{roughness:.08,metalness:.8}),tire=mat(0x111111);
+box(5.6,2.6,15,paint,0,2.5,0,bus);box(5.5,2.7,14.4,glass,0,5.1,-.2,bus);box(5.6,.7,14.8,paint,0,6.8,-.1,bus);box(4,.6,6,paint,0,7.4,-2,bus);
+for(let z=-7.2;z<6;z+=2.6)box(5.65,2.7,.25,paint,0,5.1,z,bus);
+const doors=[4.6,-1].map(z=>box(.1,4.6,2.2,mat(0x6fb6c9,{metalness:.7,roughness:.1}),-2.85,3.6,z,bus));
+box(5.7,.5,15.1,mat(0x1557b0),0,3,0,bus);box(5,.8,.3,tire0,0,1.8,7.55,bus);box(4,.8,.2,mat(0x111111,{emissive:0xff8800,emissiveIntensity:.5}),0,6.5,7.35,bus);
+const wheels=[];for(const x of[-2.7,2.7])for(const z of[-4.6,4.8]){const w=cyl(1.3,1.3,.9,tire,x,1.3,z,bus);w.rotation.z=Math.PI/2;wheels.push(w)}
+for(const x of[-2,2]){box(1.1,.6,.2,mat(0xffffee,{emissive:0xffffcc}),x,2.6,7.55,bus);box(.8,1.2,.2,mat(0xaa0000,{emissive:0x660000}),x,2.8,-7.55,bus)}
+
+// Duraklar ve yolcular
+const rings=STOPS.map(s=>{const q=add(new T.TorusGeometry(11,1,8,40),mat(0xffc400,{emissive:0xffc400}),s.x,.8,s.z);q.rotation.x=Math.PI/2;q.castShadow=false;return q});
+let money=0,trips=0,door=false,wait=0,view=0,steer=0;const onboard=[];
+const say=t=>document.getElementById('msg').textContent=t;
+const P={x:W(232,205)[0],z:W(232,205)[1],h:2.63,v:0};
+function toggleDoor(){if(mode!=='bus')return;if(!door&&Math.abs(P.v)>3)return say('Kapıyı açmadan önce dur.');door=!door;document.getElementById('door').textContent=door?'Kapıyı kapat':'Kapıyı aç';doors.forEach((d,i)=>{d.position.z=(door?2:0)+[4.6,-1][i];d.position.x=door?-3.15:-2.85});say(door?'Kapı açık.':'Kapı kapandı, yola devam.')}
+function refill(s){setTimeout(()=>{s.n2=1+Math.random()*4|0;s.ppl.forEach((h,i)=>h.visible=i<s.n2)},30000)}
+function service(dt){const s=STOPS.find(s=>Math.hypot(s.x-P.x,s.z-P.z)<17);wait-=dt;
+STOPS.forEach((q,i)=>{const d=onboard.includes(q);rings[i].visible=d||q.n2>0;rings[i].material.color.set(d?0x2fe06a:0xffc400);rings[i].material.emissive.copy(rings[i].material.color)});
+if(!s||Math.abs(P.v)>3)return;if(!door){if((s.n2||onboard.includes(s))&&wait<0){say(s.n+' durağı: kapıyı aç (E).');wait=1}return}
+if(wait>0)return;wait=.7;const k=onboard.indexOf(s);
+if(k>=0){onboard.splice(k,1);money+=30;trips++;say('Yolcu indi, +30 ₺')}else if(s.n2>0&&onboard.length<16){s.ppl[--s.n2].visible=false;let to;do to=STOPS[Math.random()*STOPS.length|0];while(to===s);onboard.push(to);money+=20;say('Yolcu bindi: '+to.n+' durağında inecek. +20 ₺');if(!s.n2)refill(s)}else say('Herkes tamam, kapıyı kapat.')}
+document.getElementById('door').onclick=toggleDoor;
+const nextView=()=>{view=(view+1)%3;say(['Takip kamerası','Şoför koltuğu','Kuş bakışı'][view])};document.getElementById('cam').onclick=nextView;
+const K={},map={arrowup:'w',arrowdown:'s',arrowleft:'a',arrowright:'d'};
+const key=(e,v)=>{const k=e.key.toLowerCase();if(v&&!e.repeat){if(k==='e')toggleDoor();if(k==='c')nextView()}K[map[k]||k]=v;if(k===' '||map[k])e.preventDefault()};onkeydown=e=>key(e,1);onkeyup=e=>key(e,0);onblur=()=>{for(const k in K)K[k]=0};
+document.querySelectorAll('button[data-k]').forEach(b=>{b.onpointerdown=()=>K[b.dataset.k]=1;b.onpointerup=b.onpointercancel=b.onpointerleave=()=>K[b.dataset.k]=0});
+
+const mc=document.getElementById('map').getContext('2d');
+function minimap(){mc.setTransform(1,0,0,1,0,0);mc.clearRect(0,0,950,740);mc.translate(300,180);mc.lineCap=mc.lineJoin='round';for(const r of ROADS){mc.strokeStyle=r.n==='D650'?'#7d8fa6':'#999';mc.lineWidth=r.side?3:r.w;mc.beginPath();r.p.forEach((p,i)=>mc[i?'lineTo':'moveTo'](...p));mc.stroke()}
+mc.strokeStyle='#ff6a00';mc.lineWidth=6;mc.beginPath();HAT.forEach((p,i)=>mc[i?'lineTo':'moveTo'](...p));mc.stroke();
+const dot=(x,y,c,r)=>{mc.fillStyle=c;mc.beginPath();mc.arc(x,y,r,0,7);mc.fill()};dot(205,253,'#a0378a',10);STOPS.forEach(q=>{if(onboard.includes(q))dot(q.a,q.b,'#12a84a',9);else if(q.n2)dot(q.a,q.b,'#e0a000',6)});
+mc.save();mc.translate(P.x/S+205,P.z/S+253);mc.rotate(Math.PI-P.h);mc.fillStyle='#1557b0';mc.beginPath();mc.moveTo(0,-22);mc.lineTo(13,15);mc.lineTo(-13,15);mc.fill();mc.restore()}
+
+// Trafik: yollardan kavşaklı bir ağ kur
+const nodes=new Map(),node=(x,z)=>{const k=Math.round(x/3)+','+Math.round(z/3);if(!nodes.has(k))nodes.set(k,{x,z,to:new Set()});return nodes.get(k)},link=(a,b)=>{if(a!==b){a.to.add(b);b.to.add(a)}};
+const CIR=[[0,0,62],...JN.map(j=>[j[0],j[1],20])],segs=[],onCir=CIR.map(()=>[]);
+for(const r of ROADS)if(!r.ped)for(let i=1;i<r.v.length;i++)segs.push([...r.v[i-1],...r.v[i],r.w]);
+for(const[a,b,c,d,W2]of segs){const u=c-a,v=d-b,L=u*u+v*v,cut=[0,1];
+for(const[e,f,g,h]of segs){const p=g-e,q=h-f,D=u*q-v*p;if(Math.abs(D)>1e-6){const t=((e-a)*q-(f-b)*p)/D,s=((e-a)*v-(f-b)*u)/D;if(t>0&&t<1&&s>=-.01&&s<=1.01)cut.push(t)}}
+CIR.forEach(([x,z,R])=>{const B=2*((a-x)*u+(b-z)*v),C=(a-x)**2+(b-z)**2-R*R,D=B*B-4*L*C;if(D>0)for(const s of[-1,1]){const t=(-B+s*Math.sqrt(D))/(2*L);if(t>0&&t<1)cut.push(t)}});
+cut.sort((m,n)=>m-n);for(let i=1;i<cut.length;i++){const m=(cut[i-1]+cut[i])/2;if(CIR.some(([x,z,R])=>Math.hypot(a+u*m-x,b+v*m-z)<R-.5))continue;
+const A=node(a+u*cut[i-1],b+v*cut[i-1]),B=node(a+u*cut[i],b+v*cut[i]);link(A,B);A.w=Math.max(A.w||16,W2);B.w=Math.max(B.w||16,W2);
+for(const n of[A,B])CIR.forEach(([x,z,R],k)=>{if(Math.abs(Math.hypot(n.x-x,n.z-z)-R)<1.5)onCir[k].push(n)})}}
+CIR.forEach(([x,z,R],k)=>{const l=[...onCir[k]];for(let a=0;a<6.28;a+=.52)l.push(node(x+Math.cos(a)*R,z+Math.sin(a)*R));l.sort((m,n)=>Math.atan2(m.z-z,m.x-x)-Math.atan2(n.z-z,n.x-x));l.forEach((n,i)=>link(n,l[(i+1)%l.length]))});
+{const z=[];for(const n of nodes.values())if(n.to.size>=3&&!CIR.some(([x,y,R])=>Math.hypot(n.x-x,n.z-y)<R+5))for(const m of n.to){const L=Math.hypot(m.x-n.x,m.z-n.z),ux=(m.x-n.x)/L,uz=(m.z-n.z)/L,d=(n.w||16)+5;if(L>d*1.5)for(let k=-d+8;k<d-7;k+=4)z.push([n.x+ux*d-uz*k,n.z+uz*d+ux*k,Math.atan2(ux,uz)])}
+const q=new T.InstancedMesh(new T.BoxGeometry(2,.05,7),white,z.length),o=new T.Object3D();q.frustumCulled=false;z.forEach(([x,y,a],i)=>{o.position.set(x,.36,y);o.rotation.y=a;o.updateMatrix();q.setMatrixAt(i,o.matrix)});scene.add(q)}
+const all=[...nodes.values()].filter(n=>n.to.size),N=90,any=l=>l[Math.random()*l.length|0];
+const cars=Array.from({length:N},()=>{const a=any(all),b=any([...a.to]);return{a,b,t:Math.random(),v:14+Math.random()*14,l:Math.random()*3|0,x:a.x,z:a.z,h:0}});
+function merge(list){const g=new T.BufferGeometry();for(const n of['position','normal']){const a=[];list.forEach(q=>a.push(...(q.index?q.toNonIndexed():q).attributes[n].array));g.setAttribute(n,new T.Float32BufferAttribute(a,3))}return g}
+function prof(pts,w){const s=new T.Shape(pts.map(p=>new T.Vector2(...p))),g=new T.ExtrudeGeometry(s,{depth:w,bevelEnabled:true,bevelSize:.2,bevelThickness:.2,bevelSegments:2});g.rotateY(-Math.PI/2);g.translate(w/2,0,0);return g}
+const whl=[],hub=[],hl=[],tl=[];for(const x of[-2.2,2.2])for(const z of[-2.9,2.9]){const q=new T.CylinderGeometry(1,1,.8,16);q.rotateZ(1.5708);q.translate(x,1,z);whl.push(q);const h=new T.CylinderGeometry(.5,.5,.86,10);h.rotateZ(1.5708);h.translate(x,1,z);hub.push(h)}
+for(const x of[-1.5,1.5]){const a=new T.BoxGeometry(.9,.4,.2);a.translate(x,2,4.7);hl.push(a);const b=new T.BoxGeometry(.9,.4,.2);b.translate(x,2.2,-4.65);tl.push(b)}
+const carMesh=[[prof([[-4.4,.9],[4.4,.9],[4.5,2],[2.3,2.6],[-4.4,2.7]],4.2),mat(0xffffff,{roughness:.25,metalness:.45})],[prof([[-2.9,2.6],[2.2,2.6],[.7,4],[-1.9,4]],3.8),mat(0x1a2633,{roughness:.05,metalness:.8})],[prof([[-1.9,3.95],[.7,3.95],[.4,4.15],[-1.6,4.15]],3.7),paint0()],[merge(whl),tire0],[merge(hub),mat(0xbbbbbb,{metalness:.8,roughness:.3})],[merge(hl),mat(0xffffee,{emissive:0xffffcc})],[merge(tl),mat(0xaa0000,{emissive:0x660000})]].map(([g,m])=>{const q=new T.InstancedMesh(g,m,N);q.castShadow=true;q.frustumCulled=false;scene.add(q);return q});
+function paint0(){return mat(0xffffff,{roughness:.25,metalness:.45})}
+cars.forEach((c,i)=>{const k=new T.Color(any([0xf2f2f2,0xc0392b,0x2c3e50,0xf4c20d,0x8899aa,0x222222]));carMesh[0].setColorAt(i,k);carMesh[2].setColorAt(i,k)});
+const dm=new T.Object3D();
+function traffic(dt){cars.forEach((c,i)=>{const dx=c.b.x-c.a.x,dz=c.b.z-c.a.z,L=Math.hypot(dx,dz)||1,fx=dx/L,fz=dz/L;
+const ahead=(x,z,r)=>{const u=(x-c.x)*fx+(z-c.z)*fz;return u>0&&u<r&&Math.abs((x-c.x)*fz-(z-c.z)*fx)<5};
+const stop=ahead(P.x,P.z,32)||cars.some(o=>o!==c&&Math.cos(o.h-c.h)>.6&&ahead(o.x,o.z,20));
+if(!stop)c.t+=c.v*dt/L;
+if(c.t>=1){const l=[...c.b.to].filter(n=>n!==c.a),n=l.length?any(l):c.a;c.a=c.b;c.b=n;c.t=0}
+const off=(c.l%(Math.min(c.a.w||16,c.b.w||16)/8)+.5)*8;c.x=c.a.x+(c.b.x-c.a.x)*c.t-fz*off;c.z=c.a.z+(c.b.z-c.a.z)*c.t+fx*off;c.h=Math.atan2(fx,fz);
+const q=Math.hypot(P.x-c.x,P.z-c.z);if(q<13&&(c.x-P.x)*Math.sin(P.h)*P.v+(c.z-P.z)*Math.cos(P.h)*P.v>0)P.v*=-.25;
+dm.scale.setScalar(1.5);dm.position.set(c.x,0,c.z);dm.rotation.y=c.h;dm.updateMatrix();carMesh.forEach(m=>m.setMatrixAt(i,dm.matrix))});carMesh.forEach(m=>m.instanceMatrix.needsUpdate=true)}
+// İç mekânlar
+function room(i,w,d,floor,wc){const g=new T.Group(),X=8000+i*400;g.position.set(X,0,0);scene.add(g);box(w,1,d,mat(floor),0,-.5,0,g);const m=mat(wc);box(w,12,1,m,0,6,-d/2,g);for(const k of[-1,1]){box(1,12,d,m,k*w/2,6,0,g);box(w/2-5,3,1,m,k*(w/4+2.5),1.5,d/2,g)}box(9,.2,3,mat(0xf4c20d,{emissive:0x6a5000}),0,.1,d/2-2,g);return{g,X,w,d,b:(bw,h,bd,c,x,y,z)=>box(bw,h,bd,mat(c),x,y,z,g)}}
+const ROOMS=[];
+{const q=ROOMS[0]=room(0,44,34,0x9a6b42,0xe8dcc0);q.b(10,3,14,0x3a62a8,-15,1.5,-8);q.b(10,1,4,0xffffff,-15,3.3,-13);q.b(14,3,5,0x8a2d3b,10,1.5,2);q.b(14,3,1.5,0x8a2d3b,10,4,4.8);q.b(11,6,.6,0x111111,10,6,-16);q.b(8,.6,6,0x6a4a30,-10,3,8);q.b(1,3,1,0x6a4a30,-10,1.5,8);q.b(5,9,5,0xeeeeee,18,4.5,-13)}
+{const q=ROOMS[1]=room(1,70,70,0x8e2430,0xe9e4d8);for(let z=-28;z<34;z+=7)q.b(68,.1,.6,0xd9b25a,0,.1,z);q.b(12,11,1,0x1d5f8a,0,5.5,-34);q.b(7,8,1.2,0x0f2f4f,0,4,-34);for(let k=0;k<6;k++)q.b(5,1+k,2,0x7a5230,14,(1+k)/2,-22-k*2);for(const x of[-20,20])for(const z of[-14,14])cyl(1.6,1.6,12,white,x,6,z,q.g);const c=add(new T.TorusGeometry(10,.4,8,40),mat(0xffd98a,{emissive:0xffc060}),0,11,0,q.g);c.rotation.x=1.57}
+{const q=ROOMS[2]=room(2,100,80,0xd8d4cc,0xf2efe8);for(let k=0;k<6;k++){const z=-28+(k%3)*24,x=k<3?-44:44;box(8,9,18,mat(0xffffff,{map:shopTex[k],emissive:0x555555,emissiveMap:shopTex[k]}),x,4.5,z,q.g)}cyl(10,10,2,stone,0,1,0,q.g);cyl(8,8,.4,mat(0x3377bb,{metalness:.6,roughness:.1}),0,2.1,0,q.g);const e=q.b(9,1,30,0x555b66,20,6,-26);e.rotation.x=.42}
+for(const[i,col]of[[3,0x1d3f9e],[4,0x8a3b2c]]){const q=ROOMS[i]=room(i,80,56,0xbdb8ae,0xe4ded0);for(let x=-24;x<=24;x+=16){q.b(12,5,4,col,x,2.5,-22);q.b(8,3,.4,0x111111,x,8,-27)}for(let z=-4;z<=12;z+=8)for(const x of[-20,20]){q.b(18,1,3,0x6a4a30,x,2,z);q.b(18,3,.6,0x6a4a30,x,3.5,z+1.6)}}
+// Karakter ve kendi araban
+const man=new T.Group();man.scale.setScalar(1.25);scene.add(man);box(1.8,2.4,1,mat(0x1557b0),0,3.5,0,man);add(new T.SphereGeometry(.75,12,10),mat(0xd9a47c),0,5.5,0,man);
+const limbs=[[-.5,2.3,0x222831],[.5,2.3,0x222831],[-1.2,4.5,0xd9a47c],[1.2,4.5,0xd9a47c]].map(([x,y,c])=>{const g=new T.Group();g.position.set(x,y,0);man.add(g);box(.6,2.3,.7,mat(c),0,-1.15,0,g);return g});
+const car=new T.Group();car.scale.setScalar(1.5);scene.add(car);add(prof([[-4.4,.9],[4.4,.9],[4.5,2],[2.3,2.6],[-4.4,2.7]],4.2),mat(0xd01c1f,{roughness:.25,metalness:.5}),0,0,0,car);add(prof([[-2.9,2.6],[2.2,2.6],[.7,4],[-1.9,4]],3.8),mat(0x1a2633,{roughness:.05,metalness:.8}),0,0,0,car);add(merge(whl),tire0,0,0,0,car);
+const V={bus:{m:bus,x:P.x,z:P.z,h:P.h,n:'midibüs'},car:{m:car,x:HOME[0]+27,z:HOME[1]+12,h:2.63,n:'arabaya'}};for(const k in V){const v=V[k];v.m.position.set(v.x,0,v.z);v.m.rotation.y=v.h}
+let mode='foot',inside=0,walk=0,action=null,label2='';
+Object.assign(P,{x:ROOMS[0].X,z:4,h:3.14,v:0});say('Evdesin. Yön tuşlarıyla yürü, kapıda F ile dışarı çık.');
+function findAction(){if(mode!=='foot')return Math.abs(P.v)<3&&!door?['Araçtan in',()=>{const v=V[mode];Object.assign(v,{x:P.x,z:P.z,h:P.h});P.x+=Math.cos(P.h)*9;P.z-=Math.sin(P.h)*9;P.v=0;mode='foot'}]:null;
+if(inside!==null){const q=ROOMS[inside];return P.z>q.d/2-9&&Math.abs(P.x-q.X)<9?['Dışarı çık',()=>{const e=DOORS[inside];P.x=e.x;P.z=e.z+5;P.h=0;inside=null}]:null}
+const k=DOORS.findIndex(e=>Math.hypot(e.x-P.x,e.z-P.z)<11);if(k>=0)return[DOORS[k].n+': içeri gir',()=>{inside=k;P.x=ROOMS[k].X;P.z=ROOMS[k].d/2-6;P.h=3.14}];
+for(const id in V){const v=V[id];if(Math.hypot(v.x-P.x,v.z-P.z)<16)return[id==='bus'?'Midibüse bin':'Arabana bin',()=>{mode=id;P.x=v.x;P.z=v.z;P.h=v.h;P.v=0;if(id==='bus')say('Durakta dur, E ile kapıyı aç.')}]}return null}
+const doAction=()=>action&&action[1]();document.getElementById('act').onclick=doAction;addEventListener('keydown',e=>{if(e.key.toLowerCase()==='f'&&!e.repeat)doAction()});
+let last=performance.now(),time=0,frame=0;const camPos=new T.Vector3(),$=id=>document.getElementById(id);
+function loop(now){const dt=Math.min(.05,(now-last)/1000);last=now;time+=dt;
+const out=inside===null,[d,road]=out?near(P.x,P.z):[0,null],ix=(K.a?1:0)-(K.d?1:0),iz=(K.w?1:0)-(K.s?1:0);
+if(mode==='foot'){let dx=0,dz=0;if(out){P.h+=ix*dt*2.6;dx=Math.sin(P.h)*iz*24*dt;dz=Math.cos(P.h)*iz*24*dt}else{dx=-ix*18*dt;dz=-iz*18*dt;if(dx||dz)P.h=Math.atan2(dx,dz)}
+const nx=P.x+dx,nz=P.z+dz;if(out){if(!solids.some(([x,z,r])=>{const q=Math.hypot(nx-x,nz-z);return q<r+1&&q<Math.hypot(P.x-x,P.z-z)})){P.x=nx;P.z=nz}}else{const q=ROOMS[inside];P.x=Math.max(q.X-q.w/2+2,Math.min(q.X+q.w/2-2,nx));P.z=Math.max(-q.d/2+2,Math.min(q.d/2-2,nz))}
+if(dx||dz)walk+=dt*9;const sw=dx||dz?Math.sin(walk)*.7:0;limbs.forEach((l,i)=>l.rotation.x=sw*(i===0||i===3?1:-1))}
+else{const off=d>1&&Math.hypot(P.x,P.z)>95;P.v+=((K.w&&!door?26:0)-(K.s?(P.v>0?35:12):0))*dt;if(K[' '])P.v*=Math.pow(.05,dt);P.v*=Math.pow(off?.45:.82,dt);P.v=Math.max(-12,Math.min(mode==='car'?70:55,P.v));
+P.h+=ix*dt*1.9*Math.max(-1,Math.min(1,P.v/12));const nx=P.x+Math.sin(P.h)*P.v*dt,nz=P.z+Math.cos(P.h)*P.v*dt;
+if(solids.some(([x,z,r])=>{const q=Math.hypot(nx-x,nz-z);return q<r+4&&q<Math.hypot(P.x-x,P.z-z)})||Math.abs(nx)>2700||Math.abs(nz)>2200)P.v*=-.3;else{P.x=nx;P.z=nz}
+const v=V[mode];v.m.position.set(P.x,0,P.z);v.m.rotation.y=P.h;if(mode==='bus'){wheels.forEach(w=>w.rotation.x+=P.v*dt/1.2);service(dt)}}
+man.visible=mode==='foot';man.position.set(P.x,0,P.z);man.rotation.y=P.h;
+const cab=view===1&&mode!=='foot';for(const k in V)V[k].m.visible=!(cab&&k===mode);$('cab').hidden=!cab;$('door').hidden=mode!=='bus';
+action=findAction();const txt=action?action[0]+' (F)':'';if(txt!==label2){label2=txt;$('act').textContent=txt;$('act').hidden=!txt}
+traffic(dt);train(dt);
+for(let i=0;i<300;i++){const a=i%20/20*6.283,u=(time*.7+i/300)%1;drops.set(i<60?[Math.sin(i*7)*u*2,28+u*5-u*u*7,Math.cos(i*7)*u*2]:[Math.cos(a)*(14+u*9),4+u*12-u*u*16,Math.sin(a)*(14+u*9)],i*3)}dg.attributes.position.needsUpdate=true;
+const fx=Math.sin(P.h),fz=Math.cos(P.h);
+if(!out){cam.position.set(P.x,46,P.z+38);cam.lookAt(P.x,2,P.z-4)}
+else if(cab){const h=mode==='bus'?8:5;cam.position.set(P.x+fx*4+fz*1.5,h,P.z+fz*4-fx*1.5);cam.lookAt(P.x+fx*50,h-2,P.z+fz*50);$('wheel').style.transform=`rotate(${-ix*90}deg)`;$('spd').textContent=Math.round(Math.abs(P.v)*1.6)+' km/s'}
+else{const[b,h]=view===2?[5,230]:mode==='foot'?[20,13]:mode==='car'?[34,18]:[52,30];camPos.set(P.x-fx*b,h,P.z-fz*b);if(cam.position.distanceTo(camPos)>300)cam.position.copy(camPos);cam.position.lerp(camPos,1-Math.pow(.01,dt));cam.lookAt(P.x,mode==='foot'?5:7,P.z)}
+sun.position.set(P.x-90,110,P.z+60);sun.target.position.set(P.x,0,P.z);
+$('st').textContent=out?(d>1?'Kütahya':road.n):DOORS[inside].n;
+$('info').innerHTML=mode==='bus'?`Yolcu: ${onboard.length}/16 · Kapı ${door?'açık':'kapalı'}<br>${Math.round(Math.abs(P.v)*1.6)} km/s<br>Hasılat ${money} ₺ · ${trips} iniş`:mode==='car'?`Kendi araban · ${Math.round(Math.abs(P.v)*1.6)} km/s`:`Yürüyorsun · Cüzdan ${money} ₺`;
+if(++frame%4===0&&out)minimap();ren.render(scene,cam);requestAnimationFrame(loop)}
+requestAnimationFrame(loop);
+</script></body></html>
