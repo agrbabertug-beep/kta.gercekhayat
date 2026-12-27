@@ -1,0 +1,1 @@
+OYNA VE KEYFİNİ ÇIKAR
